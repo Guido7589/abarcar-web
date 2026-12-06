@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turnos</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --tx:#1d2330; --mut:#6b7280; --ac:#e4572e; --ac2:#c8431d; --ok:#2e7d4f; --bd:#e3e6ea; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--tx); }
+  header { background:#1d2330; color:#fff; padding:18px 16px; }
+  header h1 { margin:0; font-size:1.35rem; letter-spacing:.5px; }
+  header p { margin:4px 0 0; color:#c9ced8; font-size:.9rem; }
+  main { max-width:720px; margin:0 auto; padding:16px; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:12px; padding:16px; margin-bottom:14px; }
+  h2 { font-size:1.05rem; margin:0 0 12px; }
+  .tabs { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
+  .tabs button { flex:1; min-width:110px; }
+  button { font:inherit; border:1px solid var(--bd); background:#fff; border-radius:8px; padding:10px 12px; cursor:pointer; color:var(--tx); }
+  button.on, button.pri { background:var(--ac); border-color:var(--ac); color:#fff; }
+  button.pri:hover { background:var(--ac2); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .day { border-top:1px solid var(--bd); padding:12px 0; }
+  .day:first-child { border-top:0; padding-top:0; }
+  .day h3 { margin:0 0 8px; font-size:.95rem; }
+  .slots { display:flex; flex-wrap:wrap; gap:8px; }
+  .slots button { min-width:72px; }
+  .slots button small { display:block; font-size:.7rem; color:var(--mut); }
+  .slots button.on small { color:#ffe; }
+  .muted { color:var(--mut); font-size:.9rem; }
+  label { display:block; font-size:.85rem; margin:10px 0 4px; color:var(--mut); }
+  input, textarea { width:100%; font:inherit; padding:10px; border:1px solid var(--bd); border-radius:8px; }
+  textarea { min-height:80px; resize:vertical; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .err { color:#b42318; margin-top:10px; }
+  .okbox { border-left:4px solid var(--ok); }
+  .sel { font-weight:600; color:var(--ac2); }
+  .hidden { display:none; }
+  a { color:var(--ac2); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="tNombre">Turnos</h1>
+  <p id="tDir"></p>
+</header>
+<main>
+  <div id="vReservar">
+    <div class="card">
+      <h2>1. Elegí día y horario</h2>
+      <div class="tabs">
+        <button data-r="0" class="on">Próximos 7 días</button>
+        <button data-r="1">Semana siguiente</button>
+        <button data-r="2">Todo el mes</button>
+      </div>
+      <div id="dias"><p class="muted">Cargando horarios…</p></div>
+    </div>
+
+    <div class="card hidden" id="cForm">
+      <h2>2. Tus datos y tu vehículo</h2>
+      <p>Turno: <span class="sel" id="selTxt"></span></p>
+      <form id="form">
+        <label>Nombre y apellido *</label><input name="nombre" required maxlength="120" autocomplete="name">
+        <div class="row">
+          <div><label>Celular (WhatsApp) *</label><input name="cel" required inputmode="tel" maxlength="20" autocomplete="tel"></div>
+          <div><label>Email</label><input name="email" type="email" maxlength="120" autocomplete="email"></div>
+        </div>
+        <div class="row">
+          <div><label>Patente</label><input name="patente" maxlength="15"></div>
+          <div><label>Año</label><input name="anio" inputmode="numeric" maxlength="10"></div>
+        </div>
+        <div class="row">
+          <div><label>Marca</label><input name="marca" maxlength="60"></div>
+          <div><label>Modelo</label><input name="modelo" maxlength="60"></div>
+        </div>
+        <label>¿Qué necesitás? (síntomas, service, diagnóstico…)</label><textarea name="motivo" maxlength="1000"></textarea>
+        <p class="err hidden" id="err"></p>
+        <p><button class="pri" type="submit" id="btnRes">Reservar turno</button></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="vTurno" class="hidden">
+    <div class="card okbox" id="turnoBox"></div>
+  </div>
+</main>
+<script>
+const SB = 'https://qwpvdbugtmxxkamoqypc.supabase.co';
+const KEY = 'sb_publishable_xRutnPn-WFPwoITAzmEYIg_9xagLq8-';
+const qs = new URLSearchParams(location.search);
+const SLUG = qs.get('t') || 'abarcar';
+let ZONA = 'America/Argentina/Buenos_Aires';
+let elegido = null;
+
+async function rpc(fn, args) {
+  const r = await fetch(`${SB}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: { apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(args)
+  });
+  if (!r.ok) throw new Error('Error de conexión');
+  return r.json();
+}
+const fmtDia = d => { const s = new Intl.DateTimeFormat('es-AR', { timeZone: ZONA, weekday: 'long', day: 'numeric', month: 'long' }).format(d); return s[0].toUpperCase() + s.slice(1); };
+const fmtHora = d => new Intl.DateTimeFormat('es-AR', { timeZone: ZONA, hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+const isoLocal = d => new Intl.DateTimeFormat('en-CA', { timeZone: ZONA }).format(d); // YYYY-MM-DD
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function rango(i) {
+  const hoy = new Date(isoLocal(new Date()) + 'T12:00:00');
+  const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  const f = d => d.toISOString().slice(0, 10);
+  if (i === 0) return [f(hoy), f(add(hoy, 6))];
+  if (i === 1) return [f(add(hoy, 7)), f(add(hoy, 13))];
+  return [f(hoy), f(add(hoy, 31))];
+}
+
+async function cargar(i) {
+  const cont = document.getElementById('dias');
+  cont.innerHTML = '<p class="muted">Cargando horarios…</p>';
+  const [desde, hasta] = rango(i);
+  try {
+    const slots = await rpc('turnos_disponibles', { p_slug: SLUG, p_desde: desde, p_hasta: hasta });
+    const porDia = {};
+    for (const s of slots) { const d = new Date(s.inicio); (porDia[isoLocal(d)] ||= []).push({ d, libres: s.libres, iso: s.inicio }); }
+    const keys = Object.keys(porDia).sort();
+    if (!keys.length) { cont.innerHTML = '<p class="muted">No hay horarios en este período. Probá con otra semana.</p>'; return; }
+    cont.innerHTML = keys.map(k => `<div class="day"><h3>${esc(fmtDia(porDia[k][0].d))}</h3><div class="slots">${
+      porDia[k].map(s => `<button data-i="${esc(s.iso)}" ${s.libres < 1 ? 'disabled' : ''}>${fmtHora(s.d)}<small>${s.libres < 1 ? 'Ocupado' : 'Libre'}</small></button>`).join('')
+    }</div></div>`).join('');
+  } catch (e) { cont.innerHTML = '<p class="err">No se pudieron cargar los horarios. Revisá tu conexión.</p>'; }
+}
+
+document.querySelector('.tabs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  cargar(+b.dataset.r);
+});
+document.getElementById('dias').addEventListener('click', e => {
+  const b = e.target.closest('button[data-i]'); if (!b || b.disabled) return;
+  document.querySelectorAll('#dias button').forEach(x => x.classList.toggle('on', x === b));
+  elegido = b.dataset.i;
+  const d = new Date(elegido);
+  document.getElementById('selTxt').textContent = `${fmtDia(d)} a las ${fmtHora(d)}`;
+  const f = document.getElementById('cForm'); f.classList.remove('hidden'); f.scrollIntoView({ behavior: 'smooth' });
+});
+document.getElementById('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const err = document.getElementById('err'), btn = document.getElementById('btnRes');
+  err.classList.add('hidden'); btn.disabled = true;
+  const v = Object.fromEntries(new FormData(e.target));
+  try {
+    const r = await rpc('reservar_turno', { p_slug: SLUG, p_inicio: elegido, p_nombre: v.nombre, p_cel: v.cel, p_email: v.email,
+      p_patente: v.patente, p_marca: v.marca, p_modelo: v.modelo, p_anio: v.anio, p_motivo: v.motivo });
+    if (!r.ok) { err.textContent = r.error; err.classList.remove('hidden'); btn.disabled = false; cargar(0); return; }
+    history.replaceState(null, '', `?t=${encodeURIComponent(SLUG)}&turno=${r.token}`);
+    verTurno(r.token, true);
+  } catch (x) { err.textContent = 'No se pudo reservar. Probá de nuevo.'; err.classList.remove('hidden'); btn.disabled = false; }
+});
+
+async function verTurno(token, nuevo) {
+  document.getElementById('vReservar').classList.add('hidden');
+  document.getElementById('vTurno').classList.remove('hidden');
+  const box = document.getElementById('turnoBox');
+  const t = await rpc('mi_turno', { p_token: token }).catch(() => null);
+  if (!t) { box.innerHTML = '<h2>Turno no encontrado</h2><p><a href="?t=' + esc(SLUG) + '">Reservar un turno</a></p>'; return; }
+  const d = new Date(t.inicio);
+  const estados = { pendiente: 'Reservado', confirmado: 'Confirmado', cancelado: 'Cancelado', atendido: 'Atendido', ausente: 'No asistió' };
+  box.innerHTML = `
+    <h2>${nuevo ? '¡Listo! Tu turno quedó reservado' : 'Tu turno'}</h2>
+    <p><b>${esc(fmtDia(d))}</b> a las <b>${fmtHora(d)}</b></p>
+    <p>Estado: <b>${esc(estados[t.estado] || t.estado)}</b></p>
+    <p class="muted">${esc([t.marca, t.modelo, t.patente].filter(Boolean).join(' · '))}</p>
+    <p class="muted">${esc(t.taller || '')}${t.direccion ? ' — ' + esc(t.direccion) : ''}</p>
+    <p class="muted">Guardá este enlace para ver o cancelar tu turno.</p>
+    ${['pendiente', 'confirmado'].includes(t.estado) && d > new Date() ? '<p><button id="btnCanc">Cancelar turno</button></p>' : ''}`;
+  const bc = document.getElementById('btnCanc');
+  if (bc) bc.onclick = async () => {
+    if (!confirm('¿Seguro que querés cancelar el turno?')) return;
+    await rpc('cancelar_turno', { p_token: token }); verTurno(token, false);
+  };
+}
+
+(async () => {
+  try {
+    const info = await rpc('turnero_info', { p_slug: SLUG });
+    if (info) {
+      ZONA = info.zona || ZONA;
+      document.getElementById('tNombre').textContent = `${info.nombre} — Turnos`;
+      document.title = `${info.nombre} — Turnos`;
+      document.getElementById('tDir').textContent = info.direccion || '';
+    }
+  } catch (e) {}
+  const tok = qs.get('turno');
+  if (tok) verTurno(tok, false); else cargar(0);
+})();
+</script>
+</body>
+</html>
