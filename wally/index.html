@@ -6,6 +6,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#05080d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icono-192.png">
+<link rel="apple-touch-icon" href="icono-192.png">
 <title>Wally</title>
 <style>
   html, body { margin:0; padding:0; height:100%; background:#05080d; overflow:hidden; font-family:sans-serif; }
@@ -18,6 +21,8 @@
   #login { margin:6px auto; max-width:420px; }
   #login input, #texto { font-size:16px; padding:9px; border-radius:8px; border:1px solid #2b6c8f; background:#071520; color:#cfefff; margin:3px; width:42%; }
   #texto { width:60%; }
+  #ajustes { margin:6px auto; max-width:560px; line-height:2.2; }
+  #ajustes select, #ajustes input[type=number] { font-size:15px; padding:6px; border-radius:6px; background:#071520; color:#cfefff; border:1px solid #2b6c8f; max-width:70%; }
   #bWally { font-size:18px !important; background:#0f4d6e !important; }
   #bManos.on { background:#1d6b3a !important; border-color:#3fbf6b !important; }
   #dicho { position:absolute; bottom:12px; left:4%; right:4%; text-align:center; color:#cfefff; font-size:20px; text-shadow:0 0 8px #000; pointer-events:none; }
@@ -39,6 +44,13 @@
     <button id="bManos">Manos libres: no</button>
     <br><input id="texto" placeholder="o escribile acá…"><button id="bEnviar">Enviar</button>
   </div>
+  <div id="ajustes" class="oculto">
+    <div>Voz <select id="aVoz"></select></div>
+    <div>Tono <input id="aTono" type="range" min="0.5" max="1.5" step="0.05"> Velocidad <input id="aVel" type="range" min="0.7" max="1.4" step="0.05"></div>
+    <div>Aviso de mañana a las <input id="aHora" type="number" min="12" max="21" style="width:60px"> h · <label><input id="aBuen" type="checkbox"> Buen día a las 7:45</label></div>
+    <button id="aProbar">Probar</button><button id="aGuardar">Guardar</button><button id="aSalir">Cerrar sesión</button>
+  </div>
+  <button id="bAjustes">Ajustes</button>
   <button id="bFull">Pantalla completa</button>
   <button id="bHablar">Probar voz</button>
   <button id="bEscuchar">Probar micrófono</button>
@@ -327,12 +339,23 @@
   loop();
 
   // ---------- Voz (hablar) ----------
+  // Ajustes guardados en el celular (voz, tono, velocidad, horarios de aviso)
+  var CFG = { voz: '', tono: 0.85, velocidad: 1, horaAviso: 19, buenDia: true };
+  try { var g0 = JSON.parse(localStorage.getItem('wally_cfg') || '{}'); for (var k0 in g0) CFG[k0] = g0[k0]; } catch (x) {}
+  function guardarCfg() { localStorage.setItem('wally_cfg', JSON.stringify(CFG)); }
+  function vocesEs() {
+    var vs = window.speechSynthesis && window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [], r = [];
+    for (var i = 0; i < vs.length; i++) if (/^es/i.test(vs[i].lang)) r.push(vs[i]);
+    return r;
+  }
   function hablar(texto, g, alTerminar) {
     if (!window.speechSynthesis) { alert('Este navegador no puede hablar'); return; }
     var u = new SpeechSynthesisUtterance(texto);
-    u.lang = 'es-AR'; u.rate = 1;
-    var vs = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
-    for (var i = 0; i < vs.length; i++) { if (/^es[-_](AR|US|MX|419)/i.test(vs[i].lang)) { u.voice = vs[i]; break; } }
+    u.lang = 'es-AR'; u.rate = CFG.velocidad; u.pitch = CFG.tono;
+    var vs = vocesEs(), elegida = null;
+    for (var i = 0; i < vs.length; i++) if (vs[i].name === CFG.voz) elegida = vs[i];
+    if (!elegida) for (i = 0; i < vs.length; i++) { if (/^es[-_](AR|US|MX|419)/i.test(vs[i].lang)) { elegida = vs[i]; break; } }
+    if (elegida) { u.voice = elegida; u.lang = elegida.lang; }
     u.onstart = function () { hablando = true; setGesto(g || 'feliz'); };
     var fin = false;
     u.onend = u.onerror = function () { if (fin) return; fin = true; hablando = false; setGesto('neutral'); if (alTerminar) alTerminar(); };
@@ -481,11 +504,10 @@
 
 
   // ---------- Aviso del día anterior: a las 19 h dice qué autos vienen mañana ----------
-  var HORA_AVISO = 19;
   function diaIso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
   function avisoManana(forzar) {
     var ahora = new Date(), hoy = diaIso(ahora);
-    if (!forzar && (ahora.getHours() < HORA_AVISO || ahora.getHours() >= 22 || localStorage.getItem('wally_aviso') === hoy)) return;
+    if (!forzar && (ahora.getHours() < CFG.horaAviso || ahora.getHours() >= 22 || localStorage.getItem('wally_aviso') === hoy)) return;
     if (!sesion || ocupado || oyendo) return;
     var m = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + 1), m2 = new Date(m.getFullYear(), m.getMonth(), m.getDate() + 1);
     conToken(function (tk) {
@@ -510,6 +532,76 @@
   setInterval(function () { avisoManana(false); }, 60000);
   setTimeout(function () { avisoManana(false); }, 5000);
   window.avisoManana = avisoManana;
+
+  // ---------- Buen día: a las 7:45 (lunes a viernes) cuenta qué viene hoy ----------
+  function buenDia(forzar) {
+    var ahora = new Date(), hoy = diaIso(ahora), dow = ahora.getDay();
+    if (!forzar && (!CFG.buenDia || dow === 0 || dow === 6 || ahora.getHours() * 60 + ahora.getMinutes() < 465 || ahora.getHours() >= 11 || localStorage.getItem('wally_buendia') === hoy)) return;
+    if (!sesion || ocupado || oyendo) return;
+    var d0 = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate()), d1 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 1);
+    conToken(function (tk) {
+      if (!tk) return;
+      var q = SB + '/rest/v1/turnos?select=inicio,nombre,marca,modelo&deleted=eq.false&estado=in.(pendiente,confirmado)' +
+        '&inicio=gte.' + encodeURIComponent(d0.toISOString()) + '&inicio=lt.' + encodeURIComponent(d1.toISOString()) + '&order=inicio';
+      pedir('GET', q, null, tk, function (st, d) {
+        if (st !== 200 || !d) return;
+        localStorage.setItem('wally_buendia', hoy);
+        var txt = '¡Buen día! ';
+        if (!d.length) txt += 'Hoy no hay turnos agendados.';
+        else txt += 'Hoy ' + (d.length === 1 ? 'viene ' : 'vienen ') + d.map(function (t) {
+          return ([t.marca, t.modelo].filter(Boolean).join(' ').toLowerCase() || 'un auto') + ' de ' + t.nombre;
+        }).join(', y ') + '.';
+        if (gesto === 'dormido') setGesto('neutral');
+        window.wally.saltito(); decir(txt); hablar(txt, 'feliz', seguir);
+      });
+    });
+  }
+  setInterval(function () { buenDia(false); }, 60000);
+  window.buenDia = buenDia;
+
+  // ---------- Recordatorios que le pediste a Wally ("recordame mañana a las 10…") ----------
+  function revisarRecordatorios() {
+    if (!sesion || ocupado || oyendo) return;
+    conToken(function (tk) {
+      if (!tk) return;
+      var q = SB + '/rest/v1/wally_recordatorios?select=id,texto&hecho=eq.false&cuando=lte.' + encodeURIComponent(new Date().toISOString()) + '&order=cuando&limit=5';
+      pedir('GET', q, null, tk, function (st, d) {
+        if (st !== 200 || !d || !d.length) return;
+        var ids = d.map(function (r) { return r.id; });
+        pedir('PATCH', SB + '/rest/v1/wally_recordatorios?id=in.(' + ids.join(',') + ')', { hecho: true }, tk, function () {});
+        var txt = 'Te recuerdo: ' + d.map(function (r) { return r.texto; }).join('. Y también: ') + '.';
+        if (gesto === 'dormido') setGesto('neutral');
+        window.wally.saltito(); decir(txt); hablar(txt, 'sorprendido', seguir);
+      });
+    });
+  }
+  setInterval(revisarRecordatorios, 60000);
+  setTimeout(revisarRecordatorios, 8000);
+  window.revisarRecordatorios = revisarRecordatorios;
+
+  // ---------- Ajustes de voz y avisos ----------
+  function armarAjustes() {
+    var sel = $('aVoz'), vs = vocesEs();
+    sel.innerHTML = '<option value="">Automática</option>';
+    for (var i = 0; i < vs.length; i++) {
+      var o = document.createElement('option'); o.value = vs[i].name; o.textContent = vs[i].name + ' (' + vs[i].lang + ')';
+      if (vs[i].name === CFG.voz) o.selected = true; sel.appendChild(o);
+    }
+    $('aTono').value = CFG.tono; $('aVel').value = CFG.velocidad; $('aHora').value = CFG.horaAviso; $('aBuen').checked = !!CFG.buenDia;
+  }
+  if (window.speechSynthesis) window.speechSynthesis.onvoiceschanged = function () { if ($('ajustes').className !== 'oculto') armarAjustes(); };
+  $('bAjustes').onclick = function () { var a = $('ajustes'); a.className = a.className === 'oculto' ? '' : 'oculto'; if (!a.className) armarAjustes(); };
+  $('aGuardar').onclick = function () {
+    CFG.voz = $('aVoz').value; CFG.tono = parseFloat($('aTono').value) || 1; CFG.velocidad = parseFloat($('aVel').value) || 1;
+    CFG.horaAviso = parseInt($('aHora').value, 10) || 19; CFG.buenDia = $('aBuen').checked; guardarCfg();
+    $('ajustes').className = 'oculto'; hablar('Así sueno ahora. ¿Te gusta?', 'feliz');
+  };
+  $('aProbar').onclick = function () {
+    var v = CFG.voz, t = CFG.tono, r = CFG.velocidad;
+    CFG.voz = $('aVoz').value; CFG.tono = parseFloat($('aTono').value) || 1; CFG.velocidad = parseFloat($('aVel').value) || 1;
+    hablar('Hola, soy Wally. Así sonaría mi voz.', 'feliz'); CFG.voz = v; CFG.tono = t; CFG.velocidad = r;
+  };
+  $('aSalir').onclick = function () { if (confirm('¿Cerrar la sesión de Wally en este celular?')) { sesion = null; localStorage.removeItem('wally_sesion'); mostrarLogin(true); } };
 
   // ---------- Pantalla completa ----------
   function full() {
@@ -565,6 +657,7 @@
     ' · Reconocer voz ' + si(!!(window.SpeechRecognition || window.webkitSpeechRecognition)) +
     ' · Pantalla completa ' + si(!!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) +
     ' · Conexión segura ' + si(location.protocol === 'https:');
+  if ('serviceWorker' in navigator) try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (x) {}
 })();
 </script>
 </body>
