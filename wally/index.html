@@ -15,12 +15,30 @@
   #compat { font-size:12px; color:#7fa9c4; margin-top:6px; line-height:1.5; }
   #estado { position:absolute; top:10px; left:0; right:0; text-align:center; color:#4f8fb3; font-size:14px; }
   .oculto { display:none; }
+  #login { margin:6px auto; max-width:420px; }
+  #login input, #texto { font-size:16px; padding:9px; border-radius:8px; border:1px solid #2b6c8f; background:#071520; color:#cfefff; margin:3px; width:42%; }
+  #texto { width:60%; }
+  #bWally { font-size:18px !important; background:#0f4d6e !important; }
+  #bManos.on { background:#1d6b3a !important; border-color:#3fbf6b !important; }
+  #dicho { position:absolute; bottom:12px; left:4%; right:4%; text-align:center; color:#cfefff; font-size:20px; text-shadow:0 0 8px #000; pointer-events:none; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="estado"></div>
+<div id="dicho"></div>
 <div id="panel">
+  <div id="login" class="oculto">
+    <div>Entrá con el usuario de la app del taller (solo el dueño)</div>
+    <input id="lMail" type="email" placeholder="Email" autocomplete="username">
+    <input id="lPass" type="password" placeholder="Contraseña" autocomplete="current-password">
+    <button id="bEntrar">Entrar</button>
+  </div>
+  <div id="charla">
+    <button id="bWally">🎤 Hablar con Wally</button>
+    <button id="bManos">Manos libres: no</button>
+    <br><input id="texto" placeholder="o escribile acá…"><button id="bEnviar">Enviar</button>
+  </div>
   <button id="bFull">Pantalla completa</button>
   <button id="bHablar">Probar voz</button>
   <button id="bEscuchar">Probar micrófono</button>
@@ -309,12 +327,15 @@
   loop();
 
   // ---------- Voz (hablar) ----------
-  function hablar(texto) {
+  function hablar(texto, g, alTerminar) {
     if (!window.speechSynthesis) { alert('Este navegador no puede hablar'); return; }
     var u = new SpeechSynthesisUtterance(texto);
     u.lang = 'es-AR'; u.rate = 1;
-    u.onstart = function () { hablando = true; setGesto('feliz'); };
-    u.onend = u.onerror = function () { hablando = false; setGesto('neutral'); };
+    var vs = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+    for (var i = 0; i < vs.length; i++) { if (/^es[-_](AR|US|MX|419)/i.test(vs[i].lang)) { u.voice = vs[i]; break; } }
+    u.onstart = function () { hablando = true; setGesto(g || 'feliz'); };
+    var fin = false;
+    u.onend = u.onerror = function () { if (fin) return; fin = true; hablando = false; setGesto('neutral'); if (alTerminar) alTerminar(); };
     window.speechSynthesis.cancel(); window.speechSynthesis.speak(u);
     // Respaldo por si el navegador no avisa cuándo empieza/termina
     hablando = true; setTimeout(function () { hablando = false; }, 600 + texto.length * 70);
@@ -344,6 +365,119 @@
       })();
     }, function () { alert('No se pudo usar el micrófono (¿permiso denegado?)'); });
   }
+
+
+  // ---------- Cerebro: conversar con Wally (función "wally" en Supabase) ----------
+  var SB = 'https://qwpvdbugtmxxkamoqypc.supabase.co';
+  var KEY = 'sb_publishable_xRutnPn-WFPwoITAzmEYIg_9xagLq8-';
+  var sesion = null, convId = null, ocupado = false, manosLibres = false, despiertoHasta = 0;
+  try { sesion = JSON.parse(localStorage.getItem('wally_sesion') || 'null'); } catch (x) {}
+  function $(id) { return document.getElementById(id); }
+  function decir(txt) { $('dicho').innerHTML = ''; $('dicho').appendChild(document.createTextNode(txt || '')); }
+  function pedir(metodo, url, cuerpo, token, listo) {
+    var x = new XMLHttpRequest();
+    x.open(metodo, url, true);
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.setRequestHeader('apikey', KEY);
+    if (token) x.setRequestHeader('Authorization', 'Bearer ' + token);
+    x.timeout = 90000;
+    x.onload = function () { var d = null; try { d = JSON.parse(x.responseText); } catch (e) {} listo(x.status, d); };
+    x.onerror = x.ontimeout = function () { listo(0, null); };
+    x.send(cuerpo ? JSON.stringify(cuerpo) : null);
+  }
+  function guardarSesion(d) {
+    sesion = { at: d.access_token, rt: d.refresh_token, vence: Date.now() + (d.expires_in || 3600) * 1000 - 60000 };
+    localStorage.setItem('wally_sesion', JSON.stringify(sesion));
+  }
+  function mostrarLogin(si) { $('login').className = si ? '' : 'oculto'; $('charla').className = si ? 'oculto' : ''; }
+  function conToken(cb) {
+    if (!sesion) { mostrarLogin(true); return cb(null); }
+    if (Date.now() < sesion.vence) return cb(sesion.at);
+    pedir('POST', SB + '/auth/v1/token?grant_type=refresh_token', { refresh_token: sesion.rt }, null, function (st, d) {
+      if (st === 200 && d) { guardarSesion(d); cb(sesion.at); }
+      else if (st === 0) cb(sesion.at); // sin internet: probamos igual
+      else { sesion = null; localStorage.removeItem('wally_sesion'); mostrarLogin(true); cb(null); }
+    });
+  }
+  $('bEntrar').onclick = function () {
+    pedir('POST', SB + '/auth/v1/token?grant_type=password', { email: $('lMail').value.trim(), password: $('lPass').value }, null, function (st, d) {
+      if (st === 200 && d) { guardarSesion(d); $('lPass').value = ''; mostrarLogin(false); hablar('Listo, ya te reconozco. ¿En qué te ayudo?', 'feliz'); }
+      else alert('No pude entrar: revisá el email y la contraseña');
+    });
+  };
+  mostrarLogin(!sesion);
+
+  function preguntar(txt) {
+    txt = (txt || '').replace(/^\s+|\s+$/g, '');
+    if (!txt || ocupado) return;
+    ocupado = true; decir('“' + txt + '”'); setGesto('pensando'); window.wally.escanear(1500);
+    conToken(function (tk) {
+      if (!tk) { ocupado = false; setGesto('neutral'); return; }
+      pedir('POST', SB + '/functions/v1/wally', { mensaje: txt, conversacion_id: convId, canal: 'cara' }, tk, function (st, d) {
+        ocupado = false;
+        if (st === 401) { sesion = null; localStorage.removeItem('wally_sesion'); mostrarLogin(true); hablar('Necesito que vuelvas a entrar con tu usuario.', 'triste'); return; }
+        if (!d || !d.respuesta) {
+          window.wally.noEntiendo();
+          hablar(st === 0 ? 'No tengo internet ahora, probá en un ratito.' : ((d && d.error) || 'Algo falló, probá de nuevo.'), 'triste', seguir);
+          return;
+        }
+        if (d.conversacion_id) convId = d.conversacion_id;
+        decir(d.respuesta);
+        if (d.gesto === 'sorprendido' || d.gesto === 'feliz') window.wally.saltito();
+        despiertoHasta = Date.now() + 30000;
+        hablar(d.respuesta, d.gesto || 'neutral', seguir);
+      });
+    });
+  }
+
+  // Reconocimiento de voz (Chrome lo hace con Google; en el S4 puede no estar)
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition, rec = null, oyendo = false;
+  function oir(alOir) {
+    if (!SR) { alert('Este celular no reconoce voz: escribile en el cuadro de texto'); return; }
+    if (oyendo || ocupado) return;
+    window.speechSynthesis && window.speechSynthesis.cancel();
+    rec = new SR(); rec.lang = 'es-AR'; rec.interimResults = true; rec.maxAlternatives = 1;
+    var final = '';
+    rec.onstart = function () { oyendo = true; setGesto('escuchando'); };
+    rec.onresult = function (e) {
+      var parcial = '';
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) final += e.results[i][0].transcript; else parcial += e.results[i][0].transcript;
+      }
+      decir(final + parcial);
+    };
+    rec.onerror = function () {};
+    rec.onend = function () {
+      oyendo = false;
+      if (gesto === 'escuchando') setGesto('neutral');
+      alOir(final);
+    };
+    try { rec.start(); } catch (x) { oyendo = false; }
+  }
+  function conversarUnaVez() { oir(function (t) { if (t) preguntar(t); else seguir(); }); }
+  // Manos libres: escucha siempre; responde si lo llamás ("Wally…") o si recién te habló (30 s)
+  function seguir() {
+    if (!manosLibres || ocupado) return;
+    setTimeout(function () {
+      if (!manosLibres || ocupado || oyendo) return;
+      oir(function (t) {
+        var m = t && t.match(/\b(wally|guali|uali|wali|bali)\b[\s,]*(.*)$/i);
+        if (m && !m[2]) { window.wally.saltito(); hablar('¿Sí?', 'feliz', seguir); despiertoHasta = Date.now() + 30000; return; }
+        if (m) preguntar(m[2]);
+        else if (t && Date.now() < despiertoHasta) preguntar(t);
+        else seguir();
+      });
+    }, 400);
+  }
+  $('bWally').onclick = function () { $('panel').className = 'oculto'; conversarUnaVez(); };
+  $('bManos').onclick = function () {
+    manosLibres = !manosLibres;
+    this.innerHTML = 'Manos libres: ' + (manosLibres ? 'sí' : 'no'); this.className = manosLibres ? 'on' : '';
+    if (manosLibres) { $('panel').className = 'oculto'; hablar('Te escucho. Decí Wally y lo que necesites.', 'feliz', seguir); }
+    else if (rec) try { rec.abort(); } catch (x) {}
+  };
+  $('bEnviar').onclick = function () { var t = $('texto').value; $('texto').value = ''; if (t) $('panel').className = 'oculto'; preguntar(t); };
+  $('texto').onkeydown = function (e) { if (e.keyCode === 13) $('bEnviar').onclick(); };
 
   // ---------- Pantalla completa ----------
   function full() {
