@@ -25,6 +25,7 @@
   <button id="bHablar">Probar voz</button>
   <button id="bEscuchar">Probar micrófono</button>
   <button id="bCara">Cambiar gesto</button>
+  <button id="bEstilo">Cambiar estilo</button>
   <button id="bOcultar">Ocultar</button>
   <div id="compat"></div>
 </div>
@@ -39,7 +40,9 @@
   var GESTOS = ['neutral', 'feliz', 'pensando', 'escuchando', 'sorprendido', 'triste'];
   var NOMBRES = { neutral: 'Tranquilo', feliz: 'Contento', pensando: 'Pensando', escuchando: 'Escuchando', sorprendido: 'Sorprendido', triste: 'Triste' };
   var gesto = 'neutral';
-  var cara = { cejaY: 0, cejaAng: 0, ojoAlto: 1, sonrisa: 0.15, bocaAbierta: 0 }; // valores actuales (animados)
+  var cara = { cejaY: 0, cejaAng: 0, ojoAlto: 1, sonrisa: 0.15, bocaAbierta: 0, lidT: 0.14, lidTAng: 0, lidB: 0.08, apert: 1, tilt: 0 };
+  var ESTILOS = ['robot', 'simple'];
+  var estilo = (location.search.match(/estilo=(\w+)/) || [])[1] || 'robot'; // valores actuales (animados)
   var objetivo = {};
   var mirada = { x: 0, y: 0 }, miradaObj = { x: 0, y: 0 };
   var parpadeo = 0, proxParpadeo = 0;
@@ -47,12 +50,12 @@
 
   function objetivoDe(g) {
     switch (g) {
-      case 'feliz':       return { cejaY: -0.04, cejaAng: 0,    ojoAlto: 0.75, sonrisa: 0.9,  bocaAbierta: 0.15 };
-      case 'pensando':    return { cejaY: -0.02, cejaAng: 0, ojoAlto: 0.85, sonrisa: -0.05, bocaAbierta: 0 };
-      case 'escuchando':  return { cejaY: -0.05, cejaAng: -0.1, ojoAlto: 1.1,  sonrisa: 0.25, bocaAbierta: 0 };
-      case 'sorprendido': return { cejaY: -0.12, cejaAng: 0,    ojoAlto: 1.3,  sonrisa: 0,    bocaAbierta: 0.6 };
-      case 'triste':      return { cejaY: 0.02,  cejaAng: -0.35, ojoAlto: 0.8, sonrisa: -0.6, bocaAbierta: 0 };
-      default:            return { cejaY: 0,     cejaAng: 0,    ojoAlto: 1,    sonrisa: 0.15, bocaAbierta: 0 };
+      case 'feliz':       return { cejaY: -0.04, cejaAng: 0,    ojoAlto: 0.75, sonrisa: 0.9,  bocaAbierta: 0.15, lidT: 0.12, lidTAng: 0, lidB: 0.38, apert: 1.0, tilt: 0.04 };
+      case 'pensando':    return { cejaY: -0.02, cejaAng: 0,    ojoAlto: 0.85, sonrisa: -0.05, bocaAbierta: 0, lidT: 0.3, lidTAng: 0, lidB: 0.12, apert: 0.75, tilt: 0.13 };
+      case 'escuchando':  return { cejaY: -0.05, cejaAng: -0.1, ojoAlto: 1.1,  sonrisa: 0.25, bocaAbierta: 0, lidT: 0.06, lidTAng: 0, lidB: 0.04, apert: 1.15, tilt: -0.09 };
+      case 'sorprendido': return { cejaY: -0.12, cejaAng: 0,    ojoAlto: 1.3,  sonrisa: 0,    bocaAbierta: 0.6, lidT: 0, lidTAng: 0, lidB: 0, apert: 1.35, tilt: 0 };
+      case 'triste':      return { cejaY: 0.02,  cejaAng: -0.35, ojoAlto: 0.8, sonrisa: -0.6, bocaAbierta: 0, lidT: 0.32, lidTAng: -0.35, lidB: 0.05, apert: 0.85, tilt: 0.06 };
+      default:            return { cejaY: 0,     cejaAng: 0,    ojoAlto: 1,    sonrisa: 0.15, bocaAbierta: 0, lidT: 0.14, lidTAng: 0, lidB: 0.08, apert: 1.0, tilt: 0 };
     }
   }
   function setGesto(g) {
@@ -81,14 +84,129 @@
     var k;
     for (k in objetivo) cara[k] += (objetivo[k] - cara[k]) * 0.12;
     mirada.x += (miradaObj.x - mirada.x) * 0.08; mirada.y += (miradaObj.y - mirada.y) * 0.08;
-
     // Parpadeo automático
     if (t > proxParpadeo) { parpadeo = 1; proxParpadeo = t + 2500 + Math.random() * 3500; }
     parpadeo = Math.max(0, parpadeo - 0.12);
     var cierre = parpadeo > 0.5 ? (1 - parpadeo) * 2 : parpadeo * 2; // 0..1..0
-
     // Mirada al azar de vez en cuando
     if (Math.random() < 0.006) { miradaObj.x = (Math.random() - 0.5) * 0.6; miradaObj.y = (Math.random() - 0.5) * 0.3; }
+    if (estilo === 'simple') dibujarSimple(t, cierre); else dibujarRobot(t, cierre);
+  }
+
+  // ---------- Estilo "robot": ojos de lente con párpados mecánicos + anillos de pantalla ----------
+  var ondas = [];
+  for (var oi = 0; oi < 24; oi++) ondas.push(0);
+  function dibujarRobot(t, cierre) {
+    var S = Math.min(W, H * 1.25);
+    var cxm = W / 2, cym = H * 0.44;
+    var cian = '#5fd4ff';
+    cx.fillStyle = '#04070b'; cx.fillRect(0, 0, W, H);
+
+    // Anillos de fondo que giran despacio
+    cx.save(); cx.translate(cxm, cym); cx.strokeStyle = 'rgba(95,212,255,0.13)'; cx.lineWidth = 1.5;
+    var anillos = [0.62, 0.74, 0.88];
+    for (var a = 0; a < anillos.length; a++) {
+      var r = S * anillos[a], rot = t / (6000 + a * 2500) * (a % 2 ? -1 : 1);
+      for (var seg = 0; seg < 6; seg++) {
+        cx.beginPath(); cx.arc(0, 0, r, rot + seg * Math.PI / 3, rot + seg * Math.PI / 3 + Math.PI / 4.5); cx.stroke();
+      }
+    }
+    cx.restore();
+
+    var resp = Math.sin(t / 900) * S * 0.005;
+    var tilt = cara.tilt + Math.sin(t / 2300) * 0.012;
+    cx.save(); cx.translate(cxm, cym + resp); cx.rotate(tilt);
+
+    var R = S * 0.15, sep = S * 0.22;
+    var lados = [-1, 1];
+    for (var i = 0; i < 2; i++) {
+      var s = lados[i], ex = s * sep, ey = 0;
+      // Carcasa metálica
+      var g = cx.createLinearGradient(ex, ey - R * 1.15, ex, ey + R * 1.15);
+      g.addColorStop(0, '#a7aeb8'); g.addColorStop(0.5, '#5a616b'); g.addColorStop(1, '#2c3138');
+      cx.fillStyle = g; cx.beginPath(); cx.arc(ex, ey, R * 1.15, 0, Math.PI * 2); cx.fill();
+      cx.fillStyle = '#1a1e24'; cx.beginPath(); cx.arc(ex, ey, R * 1.0, 0, Math.PI * 2); cx.fill();
+      // Tornillos
+      cx.fillStyle = '#8b929c';
+      for (var b = 0; b < 4; b++) { var ba = Math.PI / 4 + b * Math.PI / 2; cx.beginPath(); cx.arc(ex + Math.cos(ba) * R * 1.075, ey + Math.sin(ba) * R * 1.075, R * 0.035, 0, Math.PI * 2); cx.fill(); }
+
+      // Lente (todo lo de adentro queda recortado al círculo)
+      cx.save(); cx.beginPath(); cx.arc(ex, ey, R * 0.92, 0, Math.PI * 2); cx.clip();
+      cx.fillStyle = '#070a0e'; cx.fillRect(ex - R, ey - R, R * 2, R * 2);
+      var px = ex + mirada.x * R * 0.35, py = ey + mirada.y * R * 0.35;
+      var ir = R * 0.5 * cara.apert * (gesto === 'escuchando' ? 1 + nivelMic * 0.2 : 1);
+      cx.shadowColor = cian; cx.shadowBlur = R * 0.5;
+      var gi2 = cx.createRadialGradient(px, py, ir * 0.2, px, py, ir);
+      gi2.addColorStop(0, '#d8f6ff'); gi2.addColorStop(0.45, cian); gi2.addColorStop(1, '#0d4a66');
+      cx.fillStyle = gi2; cx.beginPath(); cx.arc(px, py, ir, 0, Math.PI * 2); cx.fill();
+      cx.shadowBlur = 0;
+      // Diafragma (líneas del lente)
+      cx.strokeStyle = 'rgba(4,20,30,0.55)'; cx.lineWidth = R * 0.02;
+      for (var d = 0; d < 6; d++) {
+        var da = d * Math.PI / 3 + t / 4000;
+        cx.beginPath(); cx.moveTo(px + Math.cos(da) * ir * 0.35, py + Math.sin(da) * ir * 0.35);
+        cx.lineTo(px + Math.cos(da + 0.9) * ir, py + Math.sin(da + 0.9) * ir); cx.stroke();
+      }
+      cx.fillStyle = '#02080c'; cx.beginPath(); cx.arc(px, py, ir * 0.32, 0, Math.PI * 2); cx.fill();
+      cx.fillStyle = 'rgba(255,255,255,0.7)'; cx.beginPath(); cx.arc(px - ir * 0.35, py - ir * 0.4, ir * 0.12, 0, Math.PI * 2); cx.fill();
+
+      // Párpados mecánicos (arriba y abajo)
+      var top = Math.min(1, cara.lidT + cierre * 0.55), bot = Math.min(1, cara.lidB + cierre * 0.45);
+      var ang = -cara.lidTAng * s;
+      cx.fillStyle = '#2b3139'; cx.strokeStyle = '#8b929c'; cx.lineWidth = R * 0.04;
+      cx.save(); cx.translate(ex, ey); cx.rotate(ang);
+      var yTop = -R + top * 2 * R;
+      cx.beginPath(); cx.rect(-R * 1.2, -R * 1.3, R * 2.4, yTop + R * 1.3); cx.fill();
+      cx.beginPath(); cx.moveTo(-R * 1.2, yTop); cx.lineTo(R * 1.2, yTop); cx.stroke();
+      cx.restore();
+      var yBot = R - bot * 2 * R;
+      cx.beginPath(); cx.rect(ex - R * 1.2, yBot, R * 2.4, R * 1.3); cx.fill();
+      cx.beginPath(); cx.moveTo(ex - R * 1.2, yBot); cx.lineTo(ex + R * 1.2, yBot); cx.stroke();
+      cx.restore();
+
+      // Aro brillante de la lente
+      cx.strokeStyle = 'rgba(95,212,255,0.35)'; cx.lineWidth = R * 0.03;
+      cx.beginPath(); cx.arc(ex, ey, R * 0.94, 0, Math.PI * 2); cx.stroke();
+
+      // Ceja de metal
+      var cy0 = -R * 1.45 + cara.cejaY * S;
+      var cang = -cara.cejaAng * s;
+      if (gesto === 'pensando' && s === 1) { cy0 -= S * 0.05; cang -= 0.18; }
+      cx.save(); cx.translate(ex, cy0); cx.rotate(cang);
+      var gc = cx.createLinearGradient(0, -R * 0.12, 0, R * 0.12);
+      gc.addColorStop(0, '#b8bfc8'); gc.addColorStop(1, '#4a5058');
+      cx.fillStyle = gc; rr(-R * 0.95, -R * 0.1, R * 1.9, R * 0.2, R * 0.08); cx.fill();
+      cx.restore();
+    }
+
+    // Onda de voz (en lugar de boca)
+    var nivel = hablando ? 0.35 + Math.random() * 0.65 : (gesto === 'escuchando' ? nivelMic : 0);
+    var barW = S * 0.016, gap = S * 0.009, n = ondas.length, totalW = n * barW + (n - 1) * gap;
+    var by = S * 0.3;
+    cx.fillStyle = cian; cx.shadowColor = cian; cx.shadowBlur = S * 0.02;
+    for (var o = 0; o < n; o++) {
+      var centro = 1 - Math.abs(o - (n - 1) / 2) / (n / 2);
+      var obj = nivel * (0.3 + 0.7 * centro) * (0.5 + Math.random() * 0.5);
+      ondas[o] += (obj - ondas[o]) * 0.35;
+      var h = Math.max(S * 0.008, ondas[o] * S * 0.12);
+      rr(-totalW / 2 + o * (barW + gap), by - h / 2, barW, h, barW / 2); cx.fill();
+    }
+    cx.shadowBlur = 0;
+
+    // Puntitos "pensando"
+    if (gesto === 'pensando') {
+      cx.fillStyle = cian;
+      for (var pd = 0; pd < 3; pd++) {
+        var al = (Math.sin(t / 250 - pd * 0.8) + 1) / 2;
+        cx.globalAlpha = 0.3 + al * 0.7;
+        cx.beginPath(); cx.arc(S * 0.42 + pd * S * 0.05, -S * 0.22 - pd * S * 0.04, S * (0.012 + pd * 0.006), 0, Math.PI * 2); cx.fill();
+      }
+      cx.globalAlpha = 1;
+    }
+    cx.restore();
+  }
+
+  function dibujarSimple(t, cierre) {
 
     var S = Math.min(W, H * 1.2);
     var cxm = W / 2, cym = H * 0.45;
@@ -215,6 +333,7 @@
   document.getElementById('bHablar').onclick = function () { hablar('Hola, soy Wally, el asistente del taller. ¿En qué te puedo ayudar?'); };
   document.getElementById('bEscuchar').onclick = escuchar;
   document.getElementById('bCara').onclick = function () { gi = (gi + 1) % GESTOS.length; setGesto(GESTOS[gi]); };
+  document.getElementById('bEstilo').onclick = function () { estilo = ESTILOS[(ESTILOS.indexOf(estilo) + 1) % ESTILOS.length]; };
   document.getElementById('bOcultar').onclick = function () { document.getElementById('panel').className = 'oculto'; };
   // Tocar la cara vuelve a mostrar el panel
   cv.onclick = function () { document.getElementById('panel').className = ''; miradaObj.x = 0; miradaObj.y = 0; };
