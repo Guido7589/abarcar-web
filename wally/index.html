@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#05080d">
+<title>Wally</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; background:#05080d; overflow:hidden; font-family:sans-serif; }
+  canvas { display:block; width:100%; height:100%; }
+  #panel { position:absolute; left:0; right:0; bottom:0; padding:10px; text-align:center; background:rgba(0,0,0,.55); color:#9fd8ff; font-size:14px; }
+  #panel button { font-size:15px; margin:4px; padding:10px 14px; border-radius:8px; border:1px solid #2b6c8f; background:#0c2230; color:#cfefff; }
+  #compat { font-size:12px; color:#7fa9c4; margin-top:6px; line-height:1.5; }
+  #estado { position:absolute; top:10px; left:0; right:0; text-align:center; color:#4f8fb3; font-size:14px; }
+  .oculto { display:none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="estado"></div>
+<div id="panel">
+  <button id="bFull">Pantalla completa</button>
+  <button id="bHablar">Probar voz</button>
+  <button id="bEscuchar">Probar micrófono</button>
+  <button id="bCara">Cambiar gesto</button>
+  <button id="bOcultar">Ocultar</button>
+  <div id="compat"></div>
+</div>
+<script>
+// Escrito en JavaScript "viejo" (ES5) a propósito, para que ande en celulares antiguos.
+(function () {
+  var cv = document.getElementById('c');
+  var cx = cv.getContext('2d');
+  var W = 0, H = 0, DPR = window.devicePixelRatio || 1;
+
+  // ---------- Estado de la cara ----------
+  var GESTOS = ['neutral', 'feliz', 'pensando', 'escuchando', 'sorprendido', 'triste'];
+  var NOMBRES = { neutral: 'Tranquilo', feliz: 'Contento', pensando: 'Pensando', escuchando: 'Escuchando', sorprendido: 'Sorprendido', triste: 'Triste' };
+  var gesto = 'neutral';
+  var cara = { cejaY: 0, cejaAng: 0, ojoAlto: 1, sonrisa: 0.15, bocaAbierta: 0 }; // valores actuales (animados)
+  var objetivo = {};
+  var mirada = { x: 0, y: 0 }, miradaObj = { x: 0, y: 0 };
+  var parpadeo = 0, proxParpadeo = 0;
+  var hablando = false, nivelMic = 0;
+
+  function objetivoDe(g) {
+    switch (g) {
+      case 'feliz':       return { cejaY: -0.04, cejaAng: 0,    ojoAlto: 0.75, sonrisa: 0.9,  bocaAbierta: 0.15 };
+      case 'pensando':    return { cejaY: -0.02, cejaAng: 0, ojoAlto: 0.85, sonrisa: -0.05, bocaAbierta: 0 };
+      case 'escuchando':  return { cejaY: -0.05, cejaAng: -0.1, ojoAlto: 1.1,  sonrisa: 0.25, bocaAbierta: 0 };
+      case 'sorprendido': return { cejaY: -0.12, cejaAng: 0,    ojoAlto: 1.3,  sonrisa: 0,    bocaAbierta: 0.6 };
+      case 'triste':      return { cejaY: 0.02,  cejaAng: -0.35, ojoAlto: 0.8, sonrisa: -0.6, bocaAbierta: 0 };
+      default:            return { cejaY: 0,     cejaAng: 0,    ojoAlto: 1,    sonrisa: 0.15, bocaAbierta: 0 };
+    }
+  }
+  function setGesto(g) {
+    gesto = g; objetivo = objetivoDe(g);
+    document.getElementById('estado').innerHTML = NOMBRES[g] || '';
+  }
+  setGesto('neutral');
+
+  function tam() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = W * DPR; cv.height = H * DPR;
+    cx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', tam); tam();
+
+  function rr(x, y, w, h, r) { // rectángulo redondeado
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    cx.beginPath();
+    cx.moveTo(x + r, y); cx.lineTo(x + w - r, y); cx.quadraticCurveTo(x + w, y, x + w, y + r);
+    cx.lineTo(x + w, y + h - r); cx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    cx.lineTo(x + r, y + h); cx.quadraticCurveTo(x, y + h, x, y + h - r);
+    cx.lineTo(x, y + r); cx.quadraticCurveTo(x, y, x + r, y); cx.closePath();
+  }
+
+  function dibujar(t) {
+    var k;
+    for (k in objetivo) cara[k] += (objetivo[k] - cara[k]) * 0.12;
+    mirada.x += (miradaObj.x - mirada.x) * 0.08; mirada.y += (miradaObj.y - mirada.y) * 0.08;
+
+    // Parpadeo automático
+    if (t > proxParpadeo) { parpadeo = 1; proxParpadeo = t + 2500 + Math.random() * 3500; }
+    parpadeo = Math.max(0, parpadeo - 0.12);
+    var cierre = parpadeo > 0.5 ? (1 - parpadeo) * 2 : parpadeo * 2; // 0..1..0
+
+    // Mirada al azar de vez en cuando
+    if (Math.random() < 0.006) { miradaObj.x = (Math.random() - 0.5) * 0.6; miradaObj.y = (Math.random() - 0.5) * 0.3; }
+
+    var S = Math.min(W, H * 1.2);
+    var cxm = W / 2, cym = H * 0.45;
+    var luz = '#5fd4ff';
+
+    cx.fillStyle = '#05080d'; cx.fillRect(0, 0, W, H);
+    cx.shadowColor = luz; cx.shadowBlur = S * 0.04;
+    cx.fillStyle = luz; cx.strokeStyle = luz;
+
+    // Respiración suave
+    var resp = Math.sin(t / 900) * S * 0.006;
+
+    // Ojos
+    var ojoW = S * 0.17, ojoHbase = S * 0.22;
+    var sep = S * 0.2;
+    var lados = [-1, 1];
+    for (var i = 0; i < 2; i++) {
+      var s = lados[i];
+      var oh = ojoHbase * cara.ojoAlto * (1 - cierre * 0.92);
+      if (gesto === 'escuchando') oh *= 1 + nivelMic * 0.25;
+      var ox = cxm + s * sep - ojoW / 2 + mirada.x * S * 0.04;
+      var oy = cym - oh / 2 + resp + mirada.y * S * 0.04;
+      rr(ox, oy, ojoW, oh, ojoW * 0.45); cx.fill();
+      // Brillo
+      if (oh > ojoHbase * 0.3) {
+        cx.save(); cx.shadowBlur = 0; cx.fillStyle = 'rgba(255,255,255,0.55)';
+        cx.beginPath(); cx.arc(ox + ojoW * 0.3, oy + oh * 0.25, ojoW * 0.1, 0, Math.PI * 2); cx.fill(); cx.restore();
+      }
+      // Cejas
+      var cy0 = cym - ojoHbase * 0.75 + cara.cejaY * S + resp;
+      var ang = -cara.cejaAng * s;
+      if (gesto === 'pensando' && s === 1) { cy0 -= S * 0.06 * Math.min(1, cara.ojoAlto); ang -= 0.15; }
+      cx.save(); cx.lineWidth = S * 0.025; cx.lineCap = 'round';
+      cx.translate(cxm + s * sep, cy0); cx.rotate(ang);
+      cx.beginPath(); cx.moveTo(-ojoW * 0.55, 0); cx.lineTo(ojoW * 0.55, 0); cx.stroke();
+      cx.restore();
+    }
+
+    // Boca
+    var bocaW = S * 0.26, by = cym + S * 0.24 + resp;
+    var abierta = cara.bocaAbierta;
+    if (hablando) abierta = Math.max(abierta, 0.15 + Math.abs(Math.sin(t / 70)) * 0.5 * (0.6 + Math.random() * 0.4));
+    if (gesto === 'escuchando') abierta = Math.max(abierta, nivelMic * 0.3);
+    cx.lineWidth = S * 0.022; cx.lineCap = 'round';
+    var curva = cara.sonrisa * S * 0.08;
+    if (abierta > 0.05) {
+      var ah = abierta * S * 0.12;
+      cx.beginPath();
+      cx.moveTo(cxm - bocaW / 2, by);
+      cx.quadraticCurveTo(cxm, by + curva * 2 - ah * 0.2, cxm + bocaW / 2, by);
+      cx.quadraticCurveTo(cxm, by + curva * 2 + ah * 2, cxm - bocaW / 2, by);
+      cx.closePath(); cx.fill();
+    } else {
+      cx.beginPath(); cx.moveTo(cxm - bocaW / 2, by);
+      cx.quadraticCurveTo(cxm, by + curva * 2, cxm + bocaW / 2, by); cx.stroke();
+    }
+
+    // Puntitos "pensando"
+    if (gesto === 'pensando') {
+      for (var d = 0; d < 3; d++) {
+        var a = (Math.sin(t / 250 - d * 0.8) + 1) / 2;
+        cx.globalAlpha = 0.3 + a * 0.7;
+        cx.beginPath(); cx.arc(cxm + S * 0.32 + d * S * 0.05, cym - S * 0.2 - d * S * 0.04, S * (0.012 + d * 0.006), 0, Math.PI * 2); cx.fill();
+      }
+      cx.globalAlpha = 1;
+    }
+    cx.shadowBlur = 0;
+  }
+
+  var raf = window.requestAnimationFrame || window.webkitRequestAnimationFrame || function (f) { return setTimeout(function () { f(Date.now()); }, 33); };
+  var t0 = Date.now();
+  function loop() { dibujar(Date.now() - t0); raf(loop); }
+  loop();
+
+  // ---------- Voz (hablar) ----------
+  function hablar(texto) {
+    if (!window.speechSynthesis) { alert('Este navegador no puede hablar'); return; }
+    var u = new SpeechSynthesisUtterance(texto);
+    u.lang = 'es-AR'; u.rate = 1;
+    u.onstart = function () { hablando = true; setGesto('feliz'); };
+    u.onend = u.onerror = function () { hablando = false; setGesto('neutral'); };
+    window.speechSynthesis.cancel(); window.speechSynthesis.speak(u);
+    // Respaldo por si el navegador no avisa cuándo empieza/termina
+    hablando = true; setTimeout(function () { hablando = false; }, 600 + texto.length * 70);
+  }
+
+  // ---------- Micrófono (escuchar) ----------
+  var escuchando = false;
+  function escuchar() {
+    var gum = (navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
+      ? function (c, ok, err) { navigator.mediaDevices.getUserMedia(c).then(ok, err); }
+      : (navigator.getUserMedia || navigator.webkitGetUserMedia)
+        ? function (c, ok, err) { (navigator.getUserMedia || navigator.webkitGetUserMedia).call(navigator, c, ok, err); }
+        : null;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!gum || !AC) { alert('Este navegador no deja usar el micrófono'); return; }
+    if (escuchando) return;
+    gum({ audio: true }, function (stream) {
+      escuchando = true; setGesto('escuchando');
+      var ac = new AC(), src = ac.createMediaStreamSource(stream), an = ac.createAnalyser();
+      an.fftSize = 512; src.connect(an);
+      var buf = new Uint8Array(an.fftSize);
+      (function medir() {
+        an.getByteTimeDomainData(buf);
+        var sum = 0; for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; sum += v * v; }
+        nivelMic = Math.min(1, Math.sqrt(sum / buf.length) * 6);
+        raf(medir);
+      })();
+    }, function () { alert('No se pudo usar el micrófono (¿permiso denegado?)'); });
+  }
+
+  // ---------- Pantalla completa ----------
+  function full() {
+    var e = document.documentElement;
+    var f = e.requestFullscreen || e.webkitRequestFullscreen || e.webkitRequestFullScreen || e.mozRequestFullScreen;
+    if (f) f.call(e);
+    try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {}); } catch (x) {}
+    // Pedir que la pantalla no se apague (si el navegador lo permite)
+    try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); } catch (x) {}
+  }
+
+  var gi = 0;
+  document.getElementById('bFull').onclick = full;
+  document.getElementById('bHablar').onclick = function () { hablar('Hola, soy Wally, el asistente del taller. ¿En qué te puedo ayudar?'); };
+  document.getElementById('bEscuchar').onclick = escuchar;
+  document.getElementById('bCara').onclick = function () { gi = (gi + 1) % GESTOS.length; setGesto(GESTOS[gi]); };
+  document.getElementById('bOcultar').onclick = function () { document.getElementById('panel').className = 'oculto'; };
+  // Tocar la cara vuelve a mostrar el panel
+  cv.onclick = function () { document.getElementById('panel').className = ''; miradaObj.x = 0; miradaObj.y = 0; };
+
+  // ---------- Informe de compatibilidad (para saber qué soporta el celular) ----------
+  function si(b) { return b ? '✔' : '✘'; }
+  var ua = navigator.userAgent;
+  var m = ua.match(/Android\s([\d.]+)/), cr = ua.match(/Chrome\/([\d]+)/);
+  document.getElementById('compat').innerHTML =
+    'Android ' + (m ? m[1] : '?') + ' · Chrome ' + (cr ? cr[1] : '?') + '<br>' +
+    'Voz ' + si(!!window.speechSynthesis) +
+    ' · Micrófono ' + si(!!((navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || navigator.webkitGetUserMedia || navigator.getUserMedia)) +
+    ' · Audio ' + si(!!(window.AudioContext || window.webkitAudioContext)) +
+    ' · Reconocer voz ' + si(!!(window.SpeechRecognition || window.webkitSpeechRecognition)) +
+    ' · Pantalla completa ' + si(!!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) +
+    ' · Conexión segura ' + si(location.protocol === 'https:');
+})();
+</script>
+</body>
+</html>
