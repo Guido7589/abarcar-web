@@ -14,8 +14,23 @@
   main { max-width:720px; margin:0 auto; padding:16px; }
   .card { background:var(--card); border:1px solid var(--bd); border-radius:12px; padding:16px; margin-bottom:14px; }
   h2 { font-size:1.05rem; margin:0 0 12px; }
-  .tabs { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
-  .tabs button { flex:1; min-width:110px; }
+  .mes { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+  .mes b { font-size:1.1rem; text-transform:none; }
+  .mes button { padding:6px 14px; font-size:1.2rem; }
+  .cal { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:5px; }
+  .cal .dn { text-align:center; font-size:.75rem; font-weight:600; color:var(--mut); padding:4px 0; }
+  .cal .dn.dom { color:#c0392b; }
+  .cal button { min-width:0; overflow:hidden; aspect-ratio:1/1; padding:2px; border-radius:10px; font-size:1rem; font-weight:600; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .cal button small { font-size:.55rem; font-weight:500; margin-top:2px; }
+  .cal .libre { background:#2e9e5b; border-color:#2e9e5b; color:#fff; }
+  .cal .libre:hover { background:#24804a; }
+  .cal .ocupado { background:#d64541; border-color:#d64541; color:#fff; opacity:1; }
+  .cal .cerrado { background:#eceef1; color:#a3a8b0; border-color:#eceef1; }
+  .cal .vacio { visibility:hidden; }
+  .cal .on { outline:3px solid #1d2330; outline-offset:1px; }
+  .ref { display:flex; gap:14px; flex-wrap:wrap; margin-top:10px; font-size:.8rem; color:var(--mut); }
+  .ref i { display:inline-block; width:12px; height:12px; border-radius:3px; vertical-align:-1px; margin-right:4px; }
+  .aviso { background:#fff7e6; border:1px solid #f3d49b; border-radius:10px; padding:10px 12px; font-size:.9rem; margin-bottom:12px; }
   button { font:inherit; border:1px solid var(--bd); background:#fff; border-radius:8px; padding:10px 12px; cursor:pointer; color:var(--tx); }
   button.on, button.pri { background:var(--ac); border-color:var(--ac); color:#fff; }
   button.pri:hover { background:var(--ac2); }
@@ -48,13 +63,11 @@
 <main>
   <div id="vReservar">
     <div class="card">
-      <h2>1. Elegí día y horario</h2>
-      <div class="tabs">
-        <button data-r="0" class="on">Próximos 7 días</button>
-        <button data-r="1">Semana siguiente</button>
-        <button data-r="2">Todo el mes</button>
-      </div>
-      <div id="dias"><p class="muted">Cargando horarios…</p></div>
+      <h2>1. Elegí el día</h2>
+      <div class="aviso hidden" id="aviso"></div>
+      <div class="mes"><button id="mAnt" aria-label="Mes anterior">‹</button><b id="mTxt"></b><button id="mSig" aria-label="Mes siguiente">›</button></div>
+      <div id="dias"><p class="muted">Cargando…</p></div>
+      <div class="ref"><span><i style="background:#2e9e5b"></i>Libre</span><span><i style="background:#d64541"></i>Ocupado</span><span><i style="background:#eceef1"></i>Cerrado / no disponible</span></div>
     </div>
 
     <div class="card hidden" id="cForm">
@@ -107,36 +120,41 @@ const fmtHora = d => new Intl.DateTimeFormat('es-AR', { timeZone: ZONA, hour: '2
 const isoLocal = d => new Intl.DateTimeFormat('en-CA', { timeZone: ZONA }).format(d); // YYYY-MM-DD
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function rango(i) {
-  const hoy = new Date(isoLocal(new Date()) + 'T12:00:00');
-  const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-  const f = d => d.toISOString().slice(0, 10);
-  if (i === 0) return [f(hoy), f(add(hoy, 6))];
-  if (i === 1) return [f(add(hoy, 7)), f(add(hoy, 13))];
-  return [f(hoy), f(add(hoy, 31))];
-}
+let mes = null, maxDia = null; // mes = 'YYYY-MM'
+const hoyIso = () => isoLocal(new Date());
+function sumarMes(m, n) { let [y, mm] = m.split('-').map(Number); mm += n; while (mm > 12) { mm -= 12; y++; } while (mm < 1) { mm += 12; y--; } return `${y}-${String(mm).padStart(2, '0')}`; }
+const finDeMes = m => { const [y, mm] = m.split('-').map(Number); return new Date(Date.UTC(y, mm, 0)).getUTCDate(); };
 
-async function cargar(i) {
+async function cargarMes() {
   const cont = document.getElementById('dias');
-  cont.innerHTML = '<p class="muted">Cargando horarios…</p>';
-  const [desde, hasta] = rango(i);
-  try {
-    const slots = await rpc('turnos_disponibles', { p_slug: SLUG, p_desde: desde, p_hasta: hasta });
-    const porDia = {};
-    for (const s of slots) { const d = new Date(s.inicio); (porDia[isoLocal(d)] ||= []).push({ d, libres: s.libres, iso: s.inicio }); }
-    const keys = Object.keys(porDia).sort();
-    if (!keys.length) { cont.innerHTML = '<p class="muted">No hay horarios en este período. Probá con otra semana.</p>'; return; }
-    cont.innerHTML = keys.map(k => `<div class="day"><h3>${esc(fmtDia(porDia[k][0].d))}</h3><div class="slots">${
-      porDia[k].map(s => `<button data-i="${esc(s.iso)}" ${s.libres < 1 ? 'disabled' : ''}>${fmtHora(s.d)}<small>${s.libres < 1 ? 'Ocupado' : 'Libre'}</small></button>`).join('')
-    }</div></div>`).join('');
-  } catch (e) { cont.innerHTML = '<p class="err">No se pudieron cargar los horarios. Revisá tu conexión.</p>'; }
+  const [y, mm] = mes.split('-').map(Number);
+  const tit = new Intl.DateTimeFormat('es-AR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, mm - 1, 15)));
+  document.getElementById('mTxt').textContent = tit[0].toUpperCase() + tit.slice(1);
+  document.getElementById('mAnt').disabled = mes <= hoyIso().slice(0, 7);
+  document.getElementById('mSig').disabled = !!maxDia && `${sumarMes(mes, 1)}-01` > maxDia;
+  cont.innerHTML = '<p class="muted">Cargando…</p>';
+  const n = finDeMes(mes), desde = `${mes}-01`, hasta = `${mes}-${String(n).padStart(2, '0')}`;
+  let slots = [];
+  try { slots = await rpc('turnos_disponibles', { p_slug: SLUG, p_desde: desde, p_hasta: hasta }); }
+  catch (e) { cont.innerHTML = '<p class="err">No se pudieron cargar los turnos. Revisá tu conexión.</p>'; return; }
+  const porDia = {};
+  for (const sl of slots) { const k = isoLocal(new Date(sl.inicio)); (porDia[k] ||= []).push(sl); }
+  const primero = (new Date(Date.UTC(y, mm - 1, 1)).getUTCDay() + 6) % 7; // lunes = 0
+  let html = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((d, i) => `<div class="dn${i === 6 ? ' dom' : ''}">${d}</div>`).join('');
+  for (let i = 0; i < primero; i++) html += '<button class="vacio" disabled></button>';
+  for (let d = 1; d <= n; d++) {
+    const k = `${mes}-${String(d).padStart(2, '0')}`, l = porDia[k];
+    if (l && l.some(x => x.libres > 0)) {
+      const sl = l.find(x => x.libres > 0);
+      html += `<button class="libre" data-i="${esc(sl.inicio)}" aria-label="${d} libre">${d}<small>Libre</small></button>`;
+    } else if (l) html += `<button class="ocupado" disabled aria-label="${d} ocupado">${d}<small>Ocupado</small></button>`;
+    else html += `<button class="cerrado" disabled>${d}</button>`;
+  }
+  cont.innerHTML = `<div class="cal">${html}</div>`;
+  if (!slots.length) cont.insertAdjacentHTML('beforeend', '<p class="muted">No hay turnos disponibles este mes.</p>');
 }
-
-document.querySelector('.tabs').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b) return;
-  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
-  cargar(+b.dataset.r);
-});
+document.getElementById('mAnt').onclick = () => { mes = sumarMes(mes, -1); cargarMes(); };
+document.getElementById('mSig').onclick = () => { mes = sumarMes(mes, 1); cargarMes(); };
 document.getElementById('dias').addEventListener('click', e => {
   const b = e.target.closest('button[data-i]'); if (!b || b.disabled) return;
   document.querySelectorAll('#dias button').forEach(x => x.classList.toggle('on', x === b));
@@ -153,7 +171,7 @@ document.getElementById('form').addEventListener('submit', async e => {
   try {
     const r = await rpc('reservar_turno', { p_slug: SLUG, p_inicio: elegido, p_nombre: v.nombre, p_cel: v.cel, p_email: v.email,
       p_patente: v.patente, p_marca: v.marca, p_modelo: v.modelo, p_anio: v.anio, p_motivo: v.motivo });
-    if (!r.ok) { err.textContent = r.error; err.classList.remove('hidden'); btn.disabled = false; cargar(0); return; }
+    if (!r.ok) { err.textContent = r.error; err.classList.remove('hidden'); btn.disabled = false; cargarMes(); return; }
     history.replaceState(null, '', `?t=${encodeURIComponent(SLUG)}&turno=${r.token}`);
     verTurno(r.token, true);
   } catch (x) { err.textContent = 'No se pudo reservar. Probá de nuevo.'; err.classList.remove('hidden'); btn.disabled = false; }
@@ -195,12 +213,15 @@ async function verTurno(token, nuevo) {
       const consec = d.length > 1 && d.every((x, i) => !i || x === d[i - 1] + 1);
       const dias = !d.length ? '' : consec ? `De ${DN[d[0]]} a ${DN[d[d.length - 1]]}` : d.map((x) => DN[x]).join(', ');
       const h = (x) => x.slice(0, 5).replace(/^0/, '').replace(/:00$/, '');
-      const hs = (info.franjas || []).map((f) => `${h(f.desde)} a ${h(f.hasta)}`).join(' y ');
-      if (dias || hs) document.getElementById('tHorario').textContent = `${dias}${hs ? ', de ' + hs : ''} hs`;
+      if (info.aviso) { const av = document.getElementById('aviso'); av.textContent = info.aviso; av.classList.remove('hidden'); }
+      if (info.dias_anticipacion) { const x = new Date(hoyIso() + 'T12:00:00'); x.setDate(x.getDate() + info.dias_anticipacion); maxDia = x.toISOString().slice(0, 10); }
+      const hs = (info.atencion || info.franjas || []).map((f) => `${h(f.desde)} a ${h(f.hasta)}`).join(' y ');
+      if (dias || hs) document.getElementById('tHorario').textContent = `Atención: ${dias ? dias[0].toLowerCase() + dias.slice(1) : ''}${hs ? ', de ' + hs : ''} hs`;
     }
   } catch (e) {}
   const tok = qs.get('turno');
-  if (tok) verTurno(tok, false); else cargar(0);
+  mes = hoyIso().slice(0, 7);
+  if (tok) verTurno(tok, false); else cargarMes();
 })();
 </script>
 </body>
