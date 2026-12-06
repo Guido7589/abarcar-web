@@ -43,6 +43,7 @@
 <header>
   <h1 id="tNombre">Turnos</h1>
   <p id="tDir"></p>
+  <p id="tHorario"></p>
 </header>
 <main>
   <div id="vReservar">
@@ -189,6 +190,13 @@ async function verTurno(token, nuevo) {
       document.getElementById('tNombre').textContent = `${info.nombre} — Turnos`;
       document.title = `${info.nombre} — Turnos`;
       document.getElementById('tDir').textContent = info.direccion || '';
+      const DN = ['', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+      const d = (info.dias || []).slice().sort();
+      const consec = d.length > 1 && d.every((x, i) => !i || x === d[i - 1] + 1);
+      const dias = !d.length ? '' : consec ? `De ${DN[d[0]]} a ${DN[d[d.length - 1]]}` : d.map((x) => DN[x]).join(', ');
+      const h = (x) => x.slice(0, 5).replace(/^0/, '').replace(/:00$/, '');
+      const hs = (info.franjas || []).map((f) => `${h(f.desde)} a ${h(f.hasta)}`).join(' y ');
+      if (dias || hs) document.getElementById('tHorario').textContent = `${dias}${hs ? ', de ' + hs : ''} hs`;
     }
   } catch (e) {}
   const tok = qs.get('turno');
