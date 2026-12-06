@@ -479,6 +479,38 @@
   $('bEnviar').onclick = function () { var t = $('texto').value; $('texto').value = ''; if (t) $('panel').className = 'oculto'; preguntar(t); };
   $('texto').onkeydown = function (e) { if (e.keyCode === 13) $('bEnviar').onclick(); };
 
+
+  // ---------- Aviso del día anterior: a las 19 h dice qué autos vienen mañana ----------
+  var HORA_AVISO = 19;
+  function diaIso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function avisoManana(forzar) {
+    var ahora = new Date(), hoy = diaIso(ahora);
+    if (!forzar && (ahora.getHours() < HORA_AVISO || ahora.getHours() >= 22 || localStorage.getItem('wally_aviso') === hoy)) return;
+    if (!sesion || ocupado || oyendo) return;
+    var m = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + 1), m2 = new Date(m.getFullYear(), m.getMonth(), m.getDate() + 1);
+    conToken(function (tk) {
+      if (!tk) return;
+      var q = SB + '/rest/v1/turnos?select=inicio,nombre,marca,modelo,patente,motivo&deleted=eq.false&estado=in.(pendiente,confirmado)' +
+        '&inicio=gte.' + encodeURIComponent(m.toISOString()) + '&inicio=lt.' + encodeURIComponent(m2.toISOString()) + '&order=inicio';
+      pedir('GET', q, null, tk, function (st, d) {
+        if (st !== 200 || !d) return;
+        localStorage.setItem('wally_aviso', hoy);
+        if (!d.length) { if (forzar) hablar('Mañana no hay turnos.', 'neutral'); return; }
+        var partes = d.map(function (t) {
+          var h = new Date(t.inicio), hs = h.getHours() + (h.getMinutes() ? ' y ' + h.getMinutes() : '');
+          var auto = [t.marca, t.modelo].filter(Boolean).join(' ').toLowerCase() || 'un auto';
+          return 'a las ' + hs + ' viene ' + auto + ' de ' + t.nombre + (t.motivo ? ', por ' + t.motivo.slice(0, 80) : '');
+        });
+        var txt = 'Te aviso: mañana ' + partes.join('. Y ') + '.';
+        if (gesto === 'dormido') setGesto('neutral');
+        window.wally.saltito(); decir(txt); hablar(txt, 'feliz', seguir);
+      });
+    });
+  }
+  setInterval(function () { avisoManana(false); }, 60000);
+  setTimeout(function () { avisoManana(false); }, 5000);
+  window.avisoManana = avisoManana;
+
   // ---------- Pantalla completa ----------
   function full() {
     var e = document.documentElement;
