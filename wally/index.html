@@ -500,35 +500,54 @@
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition, rec = null, oyendo = false;
   var errSeguidos = 0;
   // silencioso: en manos libres no muestra ni reacciona a lo que oye hasta que escucha "Wally"
-  function oir(alOir, silencioso) {
+  function oir(alOir, silencioso, aviso) {
     if (!SR) { alert('Este celular no reconoce voz: escribile en el cuadro de texto'); return; }
     if (oyendo || ocupado) return;
     window.speechSynthesis && window.speechSynthesis.cancel();
     rec = new SR(); rec.lang = 'es-AR'; rec.interimResults = true; rec.maxAlternatives = 3;
-    var final = '', error = '';
-    rec.onstart = function () { oyendo = true; if (!silencioso) setGesto('escuchando'); };
+    // Escucha continua: no corta en la primera pausa; termina tras un silencio
+    // (más largo si ya te estaba escuchando) o a los 25 s.
+    rec.continuous = true;
+    var final = '', parcialUlt = '', error = '', tSilencio = null, tMax = null, terminado = false;
+    var silencioMs = silencioso ? 1300 : 2200;
+    function cortar() { if (terminado) return; terminado = true; try { rec.stop(); } catch (x) {} }
+    function armarSilencio(ms) { clearTimeout(tSilencio); tSilencio = setTimeout(cortar, ms); }
+    rec.onstart = function () {
+      oyendo = true; if (!silencioso) { setGesto('escuchando'); if (aviso) decir('Te escucho…'); }
+      armarSilencio(silencioso ? 7000 : 8000); // si no empezás a hablar, deja de escuchar
+      tMax = setTimeout(cortar, 25000);
+    };
     rec.onresult = function (e) {
       var parcial = '';
       for (var i = e.resultIndex; i < e.results.length; i++) {
         var r = e.results[i], mejor = r[0].transcript;
-        // Si alguna alternativa trae el nombre de Wally, preferimos esa
         for (var j = 0; j < r.length; j++) if (LLAMADO.test(r[j].transcript)) { mejor = r[j].transcript; break; }
-        if (r.isFinal) final += mejor; else parcial += mejor;
+        if (r.isFinal) final += (final ? ' ' : '') + mejor.replace(/^\s+/, ''); else parcial += mejor;
       }
-      var t = final + parcial;
-      if (!silencioso || LLAMADO.test(t)) { decir(t); if (silencioso && gesto !== 'escuchando') setGesto('escuchando'); }
+      parcialUlt = parcial;
+      var t = final + (parcial ? ' ' + parcial : '');
+      if (!silencioso || LLAMADO.test(t)) {
+        decir(t);
+        if (silencioso && gesto !== 'escuchando') { setGesto('escuchando'); silencioso = false; silencioMs = 2200; }
+      }
+      armarSilencio(parcial ? silencioMs + 600 : silencioMs);
     };
     rec.onerror = function (e) { error = e && e.error || 'error'; };
     rec.onend = function () {
-      oyendo = false;
+      clearTimeout(tSilencio); clearTimeout(tMax);
+      oyendo = false; terminado = true;
       if (gesto === 'escuchando') setGesto('neutral');
-      alOir(final.replace(/^\s+|\s+$/g, ''), error);
+      var t = (final || parcialUlt).replace(/^\s+|\s+$/g, '');
+      if (!t && $('dicho').textContent === 'Te escucho…') decir('');
+      alOir(t, error);
     };
     try { rec.start(); } catch (x) { oyendo = false; }
   }
+  // Tocar la cara mientras escucha: "ya terminé de hablar"
+  cv.addEventListener('click', function () { if (oyendo && rec) try { rec.stop(); } catch (x) {} }, true);
   // Variantes con que el reconocedor suele escribir "Wally"
   var LLAMADO = /(^|\s)(wally|walli|wali|guali|guaily|huali|uali|wuali|bali|wolly|goli|guoli)(\s|,|\.|$)/i;
-  function conversarUnaVez() { oir(function (t) { if (t) preguntar(t); else seguir(); }); }
+  function conversarUnaVez() { oir(function (t) { if (t) preguntar(t); else seguir(); }, false, true); }
   // Manos libres: escucha siempre; solo responde si lo llamás ("Wally…") o si recién te habló (30 s)
   function seguir(espera) {
     if (!manosLibres || ocupado) return;

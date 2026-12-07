@@ -1,5 +1,5 @@
 // Guarda la carita para que abra aunque falle internet (las respuestas de Wally sí necesitan conexión).
-var CACHE = 'wally-v4';
+var CACHE = 'wally-v5';
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(['./', 'index.html', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png']); })); self.skipWaiting(); });
 self.addEventListener('activate', function (e) { e.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); })); })); self.clients.claim(); });
 self.addEventListener('fetch', function (e) {
