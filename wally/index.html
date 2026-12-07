@@ -495,42 +495,59 @@
 
   // Reconocimiento de voz (Chrome lo hace con Google; en el S4 puede no estar)
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition, rec = null, oyendo = false;
-  function oir(alOir) {
+  var errSeguidos = 0;
+  // silencioso: en manos libres no muestra ni reacciona a lo que oye hasta que escucha "Wally"
+  function oir(alOir, silencioso) {
     if (!SR) { alert('Este celular no reconoce voz: escribile en el cuadro de texto'); return; }
     if (oyendo || ocupado) return;
     window.speechSynthesis && window.speechSynthesis.cancel();
-    rec = new SR(); rec.lang = 'es-AR'; rec.interimResults = true; rec.maxAlternatives = 1;
-    var final = '';
-    rec.onstart = function () { oyendo = true; setGesto('escuchando'); };
+    rec = new SR(); rec.lang = 'es-AR'; rec.interimResults = true; rec.maxAlternatives = 3;
+    var final = '', error = '';
+    rec.onstart = function () { oyendo = true; if (!silencioso) setGesto('escuchando'); };
     rec.onresult = function (e) {
       var parcial = '';
       for (var i = e.resultIndex; i < e.results.length; i++) {
-        if (e.results[i].isFinal) final += e.results[i][0].transcript; else parcial += e.results[i][0].transcript;
+        var r = e.results[i], mejor = r[0].transcript;
+        // Si alguna alternativa trae el nombre de Wally, preferimos esa
+        for (var j = 0; j < r.length; j++) if (LLAMADO.test(r[j].transcript)) { mejor = r[j].transcript; break; }
+        if (r.isFinal) final += mejor; else parcial += mejor;
       }
-      decir(final + parcial);
+      var t = final + parcial;
+      if (!silencioso || LLAMADO.test(t)) { decir(t); if (silencioso && gesto !== 'escuchando') setGesto('escuchando'); }
     };
-    rec.onerror = function () {};
+    rec.onerror = function (e) { error = e && e.error || 'error'; };
     rec.onend = function () {
       oyendo = false;
       if (gesto === 'escuchando') setGesto('neutral');
-      alOir(final);
+      alOir(final.replace(/^\s+|\s+$/g, ''), error);
     };
     try { rec.start(); } catch (x) { oyendo = false; }
   }
+  // Variantes con que el reconocedor suele escribir "Wally"
+  var LLAMADO = /(^|\s)(wally|walli|wali|guali|guaily|huali|uali|wuali|bali|wolly|goli|guoli)(\s|,|\.|$)/i;
   function conversarUnaVez() { oir(function (t) { if (t) preguntar(t); else seguir(); }); }
-  // Manos libres: escucha siempre; responde si lo llamás ("Wally…") o si recién te habló (30 s)
-  function seguir() {
+  // Manos libres: escucha siempre; solo responde si lo llamás ("Wally…") o si recién te habló (30 s)
+  function seguir(espera) {
     if (!manosLibres || ocupado) return;
     setTimeout(function () {
       if (!manosLibres || ocupado || oyendo) return;
-      oir(function (t) {
-        var m = t && t.match(/\b(wally|guali|uali|wali|bali)\b[\s,]*(.*)$/i);
-        if (m && !m[2]) { window.wally.saltito(); hablar('¿Sí?', 'feliz', seguir); despiertoHasta = Date.now() + 30000; return; }
-        if (m) preguntar(m[2]);
-        else if (t && Date.now() < despiertoHasta) preguntar(t);
-        else seguir();
-      });
-    }, 400);
+      var despierto = Date.now() < despiertoHasta;
+      oir(function (t, error) {
+        // Si el micrófono da error seguido (sin internet, sin permiso), esperamos más para no trabar el celular
+        if (error && error !== 'no-speech' && error !== 'aborted') errSeguidos++; else errSeguidos = 0;
+        var pausa = errSeguidos ? Math.min(15000, 2000 * errSeguidos) : 800;
+        if (error === 'not-allowed') { manosLibres = false; alert('No tengo permiso para usar el micrófono'); return; }
+        var m = t && t.match(/(^|\s)(wally|walli|wali|guali|guaily|huali|uali|wuali|bali|wolly|goli|guoli)[\s,.]*(.*)$/i);
+        if (m) {
+          var pedido = m[3].replace(/^\s+|\s+$/g, '');
+          if (pedido.length < 3) { window.wally.saltito(); despiertoHasta = Date.now() + 30000; hablar('¿Sí?', 'feliz', function () { seguir(900); }); return; }
+          preguntar(pedido); return;
+        }
+        // Ya despierto: aceptamos frases de al menos 2 palabras (ignora "eh", ruidos, golpes)
+        if (despierto && t && t.split(/\s+/).length >= 2) { preguntar(t); return; }
+        seguir(pausa);
+      }, !despierto);
+    }, espera || 900);
   }
   $('bWally').onclick = function () { $('panel').className = 'oculto'; conversarUnaVez(); };
   $('bManos').onclick = function () {
