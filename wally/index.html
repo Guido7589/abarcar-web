@@ -355,9 +355,12 @@
     for (var i = 0; i < vs.length; i++) if (/^es/i.test(vs[i].lang)) r.push(vs[i]);
     return r;
   }
+  // Cómo se pronuncian algunos nombres (en pantalla se ve bien escrito; la voz lo dice así)
+  var PRONUNCIA = [[/\bGino\b/g, 'Shino'], [/\bABARCAR\b/g, 'Abarcar'], [/\bWally\b/g, 'Uali']];
+  function paraDecir(t) { for (var i = 0; i < PRONUNCIA.length; i++) t = t.replace(PRONUNCIA[i][0], PRONUNCIA[i][1]); return t; }
   function hablar(texto, g, alTerminar) {
     if (!window.speechSynthesis) { alert('Este navegador no puede hablar'); return; }
-    var u = new SpeechSynthesisUtterance(texto);
+    var u = new SpeechSynthesisUtterance(paraDecir(texto));
     u.lang = 'es-AR'; u.rate = CFG.velocidad; u.pitch = CFG.tono;
     var vs = vocesEs(), elegida = null;
     for (var i = 0; i < vs.length; i++) if (vs[i].name === CFG.voz) elegida = vs[i];
