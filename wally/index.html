@@ -38,6 +38,13 @@
     <input id="lMail" type="email" placeholder="Email" autocomplete="username">
     <input id="lPass" type="password" placeholder="Contraseña" autocomplete="current-password">
     <button id="bEntrar">Entrar</button>
+    <div><a href="#" id="bOlvide" style="color:#9fd8ff">Olvidé mi contraseña</a></div>
+  </div>
+  <div id="nuevaClave" class="oculto">
+    <div>Elegí tu contraseña nueva (mínimo 8 caracteres)</div>
+    <input id="nc1" type="password" placeholder="Contraseña nueva" autocomplete="new-password">
+    <input id="nc2" type="password" placeholder="Repetila" autocomplete="new-password">
+    <button id="bNuevaClave">Guardar</button>
   </div>
   <div id="charla">
     <button id="bWally">🎤 Hablar con Wally</button>
@@ -429,6 +436,39 @@
     });
   };
   mostrarLogin(!sesion);
+
+  // ---------- Recuperar contraseña (llega un email con un link que vuelve acá) ----------
+  var URL_WALLY = 'https://guido7589.github.io/abarcar-web/wally/';
+  $('bOlvide').onclick = function (e) {
+    e.preventDefault();
+    var mail = $('lMail').value.replace(/^\s+|\s+$/g, '');
+    if (!mail) { alert('Escribí tu email arriba y tocá de nuevo "Olvidé mi contraseña"'); return; }
+    pedir('POST', SB + '/auth/v1/recover?redirect_to=' + encodeURIComponent(URL_WALLY), { email: mail }, null, function (st, d) {
+      if (st === 200) alert('Listo: te mandamos un email a ' + mail + '. Abrí el link desde este celular para elegir la contraseña nueva. (Revisá también Spam.)');
+      else if (st === 429) alert('Ya se mandaron varios emails. Esperá una hora y probá de nuevo.');
+      else alert('No se pudo mandar el email' + (d && (d.msg || d.error_description) ? ': ' + (d.msg || d.error_description) : '.'));
+    });
+  };
+  (function () {
+    var h = location.hash.replace(/^#/, ''), q = {};
+    if (!h) return;
+    h.split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' ')); });
+    if (q.error_description) { alert('El link no sirvió: ' + q.error_description + '. Pedí otro.'); history.replaceState(null, '', location.pathname); return; }
+    if (q.type !== 'recovery' || !q.access_token) return;
+    history.replaceState(null, '', location.pathname);
+    $('login').className = 'oculto'; $('charla').className = 'oculto'; $('nuevaClave').className = '';
+    $('bNuevaClave').onclick = function () {
+      var a = $('nc1').value, b = $('nc2').value;
+      if (a.length < 8) { alert('Tiene que tener al menos 8 caracteres'); return; }
+      if (a !== b) { alert('Las dos no coinciden'); return; }
+      pedir('PUT', SB + '/auth/v1/user', { password: a }, q.access_token, function (st, d) {
+        if (st !== 200) { alert('No se pudo cambiar' + (d && d.msg ? ': ' + d.msg : '') + '. Pedí otro link.'); return; }
+        guardarSesion({ access_token: q.access_token, refresh_token: q.refresh_token, expires_in: parseInt(q.expires_in, 10) || 3600 });
+        $('nc1').value = $('nc2').value = ''; $('nuevaClave').className = 'oculto'; mostrarLogin(false);
+        hablar('Listo, contraseña nueva guardada. Usala también en la app del taller.', 'feliz');
+      });
+    };
+  })();
 
   function preguntar(txt) {
     txt = (txt || '').replace(/^\s+|\s+$/g, '');
