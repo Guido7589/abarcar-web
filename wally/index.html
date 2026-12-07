@@ -54,7 +54,7 @@
   <div id="ajustes" class="oculto">
     <div>Voz <select id="aVoz"></select></div>
     <div>Tono <input id="aTono" type="range" min="0.5" max="1.5" step="0.05"> Velocidad <input id="aVel" type="range" min="0.7" max="1.4" step="0.05"></div>
-    <div>Aviso de mañana a las <input id="aHora" type="number" min="12" max="21" style="width:60px"> h · <label><input id="aBuen" type="checkbox"> Buen día a las 7:45</label></div>
+    <div>Aviso de mañana a las <input id="aHora" type="number" min="12" max="21" style="width:60px"> h · <label><input id="aBuen" type="checkbox"> Buen día a las 7:45</label> · <label><input id="aLiv" type="checkbox"> Modo liviano</label></div>
     <button id="aProbar">Probar</button><button id="aGuardar">Guardar</button><button id="aSalir">Cerrar sesión</button>
   </div>
   <button id="bAjustes">Ajustes</button>
@@ -72,7 +72,10 @@
 (function () {
   var cv = document.getElementById('c');
   var cx = cv.getContext('2d');
-  var W = 0, H = 0, DPR = window.devicePixelRatio || 1;
+  // Modo liviano para celulares viejos (como el S4): menos resolución y menos cuadros por segundo
+  var verChrome = parseInt((navigator.userAgent.match(/Chrome\/(\d+)/) || [0, 999])[1], 10);
+  var LIVIANO = localStorage.getItem('wally_liviano') ? localStorage.getItem('wally_liviano') === '1' : verChrome < 80;
+  var W = 0, H = 0, DPR = LIVIANO ? 1 : (window.devicePixelRatio || 1);
 
   // ---------- Estado de la cara ----------
   var GESTOS = ['neutral', 'feliz', 'pensando', 'escuchando', 'sorprendido', 'triste', 'enojado', 'dormido'];
@@ -342,7 +345,12 @@
 
   var raf = window.requestAnimationFrame || window.webkitRequestAnimationFrame || function (f) { return setTimeout(function () { f(Date.now()); }, 33); };
   var t0 = Date.now();
-  function loop() { dibujar(Date.now() - t0); raf(loop); }
+  var ultCuadro = 0;
+  function loop() {
+    var ahora = Date.now();
+    if (!LIVIANO || ahora - ultCuadro >= 50) { ultCuadro = ahora; dibujar(ahora - t0); } // liviano: 20 cuadros por segundo
+    raf(loop);
+  }
   loop();
 
   // ---------- Voz (hablar) ----------
@@ -666,13 +674,14 @@
       var o = document.createElement('option'); o.value = vs[i].name; o.textContent = vs[i].name + ' (' + vs[i].lang + ')';
       if (vs[i].name === CFG.voz) o.selected = true; sel.appendChild(o);
     }
-    $('aTono').value = CFG.tono; $('aVel').value = CFG.velocidad; $('aHora').value = CFG.horaAviso; $('aBuen').checked = !!CFG.buenDia;
+    $('aTono').value = CFG.tono; $('aVel').value = CFG.velocidad; $('aHora').value = CFG.horaAviso; $('aBuen').checked = !!CFG.buenDia; $('aLiv').checked = LIVIANO;
   }
   if (window.speechSynthesis) window.speechSynthesis.onvoiceschanged = function () { if ($('ajustes').className !== 'oculto') armarAjustes(); };
   $('bAjustes').onclick = function () { var a = $('ajustes'); a.className = a.className === 'oculto' ? '' : 'oculto'; if (!a.className) armarAjustes(); };
   $('aGuardar').onclick = function () {
     CFG.voz = $('aVoz').value; CFG.tono = parseFloat($('aTono').value) || 1; CFG.velocidad = parseFloat($('aVel').value) || 1;
     CFG.horaAviso = parseInt($('aHora').value, 10) || 19; CFG.buenDia = $('aBuen').checked; guardarCfg();
+    if ($('aLiv').checked !== LIVIANO) { localStorage.setItem('wally_liviano', $('aLiv').checked ? '1' : '0'); location.reload(); return; }
     $('ajustes').className = 'oculto'; hablar('Así sueno ahora. ¿Te gusta?', 'feliz');
   };
   $('aProbar').onclick = function () {
@@ -682,6 +691,37 @@
   };
   $('aSalir').onclick = function () { if (confirm('¿Cerrar la sesión de Wally en este celular?')) { sesion = null; localStorage.removeItem('wally_sesion'); mostrarLogin(true); } };
 
+
+  // ---------- Pantalla siempre encendida ----------
+  // Chrome nuevo: Wake Lock (se pierde si la pantalla se oculta, por eso se vuelve a pedir).
+  // Chrome viejo (S4): un video negro mudo en bucle, que Android interpreta como "mirando un video".
+  var bloqueo = null, videoDesp = null;
+  function mantenerDespierto() {
+    try {
+      if (navigator.wakeLock && navigator.wakeLock.request) {
+        if (bloqueo) return;
+        navigator.wakeLock.request('screen').then(function (l) {
+          bloqueo = l; l.addEventListener('release', function () { bloqueo = null; });
+        }).catch(function () {});
+        return;
+      }
+    } catch (x) {}
+    if (!videoDesp) {
+      videoDesp = document.createElement('video');
+      videoDesp.setAttribute('muted', ''); videoDesp.muted = true; videoDesp.loop = true;
+      videoDesp.setAttribute('playsinline', ''); videoDesp.setAttribute('webkit-playsinline', '');
+      videoDesp.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0.01;left:0;top:0;pointer-events:none';
+      var s1 = document.createElement('source'); s1.src = 'despierto.webm'; s1.type = 'video/webm';
+      var s2 = document.createElement('source'); s2.src = 'despierto.mp4'; s2.type = 'video/mp4';
+      videoDesp.appendChild(s1); videoDesp.appendChild(s2); document.body.appendChild(videoDesp);
+    }
+    try { var pr = videoDesp.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (x) {}
+  }
+  // El navegador solo lo permite después de tocar la pantalla: lo pedimos en cada toque
+  document.addEventListener('click', mantenerDespierto, true);
+  document.addEventListener('touchend', mantenerDespierto, true);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { bloqueo = null; mantenerDespierto(); } });
+
   // ---------- Pantalla completa ----------
   function full() {
     var e = document.documentElement;
@@ -689,7 +729,7 @@
     if (f) f.call(e);
     try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {}); } catch (x) {}
     // Pedir que la pantalla no se apague (si el navegador lo permite)
-    try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); } catch (x) {}
+    mantenerDespierto();
   }
 
   var gi = 0;
